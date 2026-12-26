@@ -10,7 +10,10 @@ _RULES = {
     'WG-EVM-UNLIMITED': ('Unlimited ERC-20 approval', 'error', 'Spender holds an effectively unlimited ERC-20 allowance (>= 2^255).'),
     'WG-EVM-EOA-SPENDER': ('EOA ERC-20 spender', 'error', 'Approved spender address has no contract code (EOA) and can transfer tokens directly.'),
     'WG-EVM-SPENDER-UNKNOWN': ('Unknown spender code', 'warning', 'Could not verify whether the approved spender is a contract or an EOA.'),
+    'WG-EVM-NFT-APPROVAL-ALL': ('Active NFT ApprovalForAll operator', 'warning', 'An operator is approved to transfer all tokens in an ERC-721 or ERC-1155 collection.'),
+    'WG-EVM-NFT-EOA-OPERATOR': ('EOA NFT ApprovalForAll operator', 'error', 'An externally owned account (EOA) has ApprovalForAll rights on an NFT collection.'),
     'WG-EVM-IMPERSONATION': ('Spoofed EVM token symbol', 'error', 'Token symbol matches a canonical asset at a non-canonical contract address.'),
+    'WG-UNICODE-SPOOFING': ('Homoglyph or invisible Unicode spoofing', 'error', 'Token metadata uses invisible Unicode characters or homoglyph look-alikes to mimic a canonical symbol.'),
     'WG-EVM-SCAM-META': ('Suspicious token metadata', 'error', 'Token name or symbol advertises a phishing link, claim, or airdrop.'),
     'WG-EVM-NO-CODE': ('No contract code', 'warning', 'Target EVM token address has no deployed bytecode.'),
     'WG-SOL-DELEGATE': ('Active Solana token delegate', 'error', 'A delegate authority is set on a token account and may transfer tokens.'),
@@ -23,11 +26,17 @@ _RULES = {
 
 def _evm_flag_rule(text: str) -> str:
     low = text.lower()
+    if 'homoglyph' in low or 'invisible unicode' in low:
+        return 'WG-UNICODE-SPOOFING'
     if 'unlimited' in low:
         return 'WG-EVM-UNLIMITED'
+    if 'operator has no contract code (eoa)' in low:
+        return 'WG-EVM-NFT-EOA-OPERATOR'
+    if 'approvalforall' in low:
+        return 'WG-EVM-NFT-APPROVAL-ALL'
     if 'no contract code (eoa)' in low:
         return 'WG-EVM-EOA-SPENDER'
-    if 'spender code unknown' in low:
+    if 'code unknown' in low:
         return 'WG-EVM-SPENDER-UNKNOWN'
     if 'canonical' in low:
         return 'WG-EVM-IMPERSONATION'
@@ -41,6 +50,8 @@ def _evm_flag_rule(text: str) -> str:
 def _sol_flag_rule(flag: dict) -> str:
     code = flag.get('code', '')
     sev = flag.get('severity', 'medium')
+    if code == 'unicode_spoofing':
+        return 'WG-UNICODE-SPOOFING'
     if code == 'delegate':
         return 'WG-SOL-DELEGATE'
     if code == 'frozen':
@@ -68,6 +79,12 @@ def _sarif_findings(cmd: str, result: dict) -> list[tuple[str, str, str]]:
             uri = f"{chain}:{row.get('token')}:{row.get('spender')}"
             for flag_text in row.get('flags', []):
                 findings.append((_evm_flag_rule(flag_text), f"{row.get('token')} -> {row.get('spender')}: {flag_text}", uri))
+    elif cmd == 'evm-nft-approvals':
+        chain = result.get('chain', 'evm')
+        for row in result.get('approvals', []):
+            uri = f"{chain}:{row.get('collection')}:{row.get('operator')}"
+            for flag_text in row.get('flags', []):
+                findings.append((_evm_flag_rule(flag_text), f"{row.get('collection')} -> {row.get('operator')}: {flag_text}", uri))
     elif cmd == 'evm-token':
         uri = f"{result.get('chain', 'evm')}:{result.get('token')}"
         for flag_text in result.get('flags', []):
@@ -153,6 +170,17 @@ def to_markdown(cmd: str, result: dict) -> str:
             for row in approvals:
                 flags = '; '.join(row.get('flags') or ['none'])
                 lines.append(f"| `{row.get('token')}` | `{row.get('spender')}` | `{row.get('allowance')}` | {flags} |")
+    elif cmd == 'evm-nft-approvals':
+        lo, hi = result.get('scanned_block_range', [None, None])
+        lines.append(f"- **Chain:** `{result.get('chain')}` · **Owner:** `{result.get('owner')}` · **Blocks:** `{lo}..{hi}`")
+        approvals = result.get('approvals', [])
+        if not approvals:
+            lines.append('- **Active ApprovalForAll operators:** 0')
+        else:
+            lines.extend(['', '| Collection | Operator | Flags |', '|---|---|---|'])
+            for row in approvals:
+                flags = '; '.join(row.get('flags') or ['none'])
+                lines.append(f"| `{row.get('collection')}` | `{row.get('operator')}` | {flags} |")
     elif cmd == 'evm-token':
         lines.append(f"- **Chain:** `{result.get('chain')}` · **Token:** `{result.get('token')}` · **Has code:** `{result.get('has_code')}`")
         lines.append(f"- **Symbol:** `{result.get('symbol')}` · **Name:** `{result.get('name')}`")

@@ -2,6 +2,14 @@
 
 All notable changes to `wallet-guard` are documented in this file.
 
+## [0.6.0] - 2026-12-26
+
+### Added
+- `evm-nft-approvals` CLI subcommand and `evm.nft_approvals()` scanner to detect active ERC-721 / ERC-1155 `ApprovalForAll` operators and flag EOA operators, with full JSON, Markdown, SARIF 2.1.0, and GitHub Action support.
+- `--last-blocks <N>` rolling block window on `evm-approvals` and `evm-nft-approvals` (plus `last-blocks` input in `action.yml`) for scheduled CI monitoring without hardcoding block numbers.
+- Homoglyph (Cyrillic/Greek look-alikes) and invisible Unicode character spoofing detection across both EVM and Solana token checks (`WG-UNICODE-SPOOFING` in SARIF).
+- Automatic exponential-backoff retries in `wallet_guard/rpc.py` for transient HTTP 429/502/503/504 responses and network timeouts.
+
 ## [0.5.0] - 2026-12-26
 
 ### Added

@@ -1,6 +1,7 @@
 """wallet-guard: read-only checks for risky approvals, delegates and fake tokens.
 
-  python3 -m wallet_guard evm-approvals --chain base --owner 0x... --from-block N --to-block M
+  python3 -m wallet_guard evm-approvals --chain base --owner 0x... --last-blocks 5000
+  python3 -m wallet_guard evm-nft-approvals --chain ethereum --owner 0x... --last-blocks 5000
   python3 -m wallet_guard evm-token --chain ethereum --token 0x...
   python3 -m wallet_guard solana-scan --owner <address>          # SPL + Token-2022 account and mint risks
   python3 -m wallet_guard solana-mint --mint <mint>              # one mint: extensions, authorities, fake stablecoin
@@ -34,7 +35,7 @@ def _emit(cmd, data, fmt='json', output_path=None):
 def _has_risk(cmd, result):
     if result.get('incomplete'):
         return True
-    if cmd == 'evm-approvals':
+    if cmd in ('evm-approvals', 'evm-nft-approvals'):
         return any(a.get('flags') for a in result.get('approvals', []))
     if cmd == 'evm-token':
         return bool(result.get('flags'))
@@ -83,17 +84,23 @@ def _add_common_scan_args(parser):
     parser.add_argument('--fail-on-risk', action='store_true', help='exit with code 2 when risk flags or incomplete scans are reported')
 
 
+def _add_evm_range_args(parser):
+    parser.add_argument('--chain', choices=sorted(rpc.EVM_RPC), required=True)
+    parser.add_argument('--owner', required=True)
+    parser.add_argument('--from-block', type=int, default=None)
+    parser.add_argument('--to-block', type=int, default=None)
+    parser.add_argument('--last-blocks', type=int, default=None, help='scan the latest N blocks instead of --from-block/--to-block')
+    parser.add_argument('--step', type=int, default=2000, help='block chunk size for eth_getLogs (default: 2000)')
+    _add_common_scan_args(parser)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog='wallet-guard', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--version', action='version', version=f'%(prog)s {__version__}')
     sub = p.add_subparsers(dest='cmd', required=True)
-    a = sub.add_parser('evm-approvals')
-    a.add_argument('--chain', choices=sorted(rpc.EVM_RPC), required=True)
-    a.add_argument('--owner', required=True)
-    a.add_argument('--from-block', type=int, required=True)
-    a.add_argument('--to-block', type=int, required=True)
-    a.add_argument('--step', type=int, default=2000, help='block chunk size for eth_getLogs (default: 2000)')
-    _add_common_scan_args(a)
+
+    _add_evm_range_args(sub.add_parser('evm-approvals'))
+    _add_evm_range_args(sub.add_parser('evm-nft-approvals'))
 
     t = sub.add_parser('evm-token')
     t.add_argument('--chain', choices=sorted(rpc.EVM_RPC), required=True)
@@ -118,8 +125,12 @@ def main(argv=None):
 
     args = p.parse_args(argv)
     try:
-        if args.cmd == 'evm-approvals':
-            result = evm.approvals(args.chain, args.owner, args.from_block, args.to_block, step=args.step, url=args.rpc_url)
+        if args.cmd in ('evm-approvals', 'evm-nft-approvals'):
+            lo, hi = evm.resolve_block_range(
+                args.chain, args.from_block, args.to_block, last_blocks=args.last_blocks, url=args.rpc_url
+            )
+            fn = evm.approvals if args.cmd == 'evm-approvals' else evm.nft_approvals
+            result = fn(args.chain, args.owner, lo, hi, step=args.step, url=args.rpc_url)
         elif args.cmd == 'evm-token':
             result = evm.token_info(args.chain, args.token, url=args.rpc_url)
         elif args.cmd in ('solana-scan', 'solana-delegates'):

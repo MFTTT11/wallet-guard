@@ -7,7 +7,7 @@ branding:
 
 inputs:
   command:
-    description: "Subcommand to run: evm-approvals, evm-token, solana-scan, or solana-mint"
+    description: "Subcommand to run: evm-approvals, evm-nft-approvals, evm-token, solana-scan, or solana-mint"
     required: true
   chain:
     description: "EVM chain (ethereum, base, arbitrum, optimism, polygon) for evm-* commands"
@@ -17,15 +17,19 @@ inputs:
     description: "Wallet owner, EVM token, or Solana mint address"
     required: true
   from-block:
-    description: "Start block for evm-approvals"
+    description: "Start block for evm-approvals / evm-nft-approvals"
     required: false
     default: ""
   to-block:
-    description: "End block for evm-approvals"
+    description: "End block for evm-approvals / evm-nft-approvals"
+    required: false
+    default: ""
+  last-blocks:
+    description: "Scan the latest N blocks (alternative to from-block/to-block for scheduled workflows)"
     required: false
     default: ""
   step:
-    description: "eth_getLogs block chunk size for evm-approvals"
+    description: "eth_getLogs block chunk size for evm-approvals / evm-nft-approvals"
     required: false
     default: "2000"
   rpc-url:
@@ -57,6 +61,7 @@ runs:
         WG_ADDR: "${{ inputs.address }}"
         WG_FROM: "${{ inputs.from-block }}"
         WG_TO: "${{ inputs.to-block }}"
+        WG_LAST: "${{ inputs.last-blocks }}"
         WG_STEP: "${{ inputs.step }}"
         WG_RPC: "${{ inputs.rpc-url }}"
         WG_FMT: "${{ inputs.format }}"
@@ -66,8 +71,13 @@ runs:
         set -euo pipefail
         args=("$WG_CMD")
         case "$WG_CMD" in
-          evm-approvals)
-            args+=(--chain "$WG_CHAIN" --owner "$WG_ADDR" --from-block "$WG_FROM" --to-block "$WG_TO" --step "$WG_STEP")
+          evm-approvals|evm-nft-approvals)
+            args+=(--chain "$WG_CHAIN" --owner "$WG_ADDR" --step "$WG_STEP")
+            if [[ -n "$WG_LAST" ]]; then
+              args+=(--last-blocks "$WG_LAST")
+            else
+              args+=(--from-block "$WG_FROM" --to-block "$WG_TO")
+            fi
             ;;
           evm-token)
             args+=(--chain "$WG_CHAIN" --token "$WG_ADDR")

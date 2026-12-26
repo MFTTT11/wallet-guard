@@ -408,5 +408,141 @@ class ReportAndActionTest(unittest.TestCase):
         self.assertIn('GITHUB_STEP_SUMMARY', text)
 
 
+class V06SecurityTest(unittest.TestCase):
+    def test_nft_approvals_flags_active_contract_and_eoa_skips_revoked(self):
+        revoked_op = '0x' + '5' * 40
+
+        def call(url, method, params):
+            if method == 'eth_getLogs':
+                def t(a):
+                    return '0x' + '0' * 24 + a[2:]
+                return [
+                    {'address': TOKEN, 'topics': [evm.APPROVAL_FOR_ALL_TOPIC, t(OWNER), t(SPENDER)]},
+                    {'address': TOKEN, 'topics': [evm.APPROVAL_FOR_ALL_TOPIC, t(OWNER), t(EOA)]},
+                    {'address': TOKEN, 'topics': [evm.APPROVAL_FOR_ALL_TOPIC, t(OWNER), t(revoked_op)]},
+                ]
+            if method == 'eth_call':
+                op = '0x' + params[0]['data'][-40:]
+                return '0x' + ('0' * 63 + '0') if op == revoked_op else '0x' + ('0' * 63 + '1')
+            if method == 'eth_getCode':
+                return '0x6080' if params[0] == SPENDER else '0x'
+            raise AssertionError(method)
+
+        rep = evm.nft_approvals('ethereum', OWNER, 100, 200, call=call)
+        self.assertFalse(rep['incomplete'])
+        self.assertEqual([r['operator'] for r in rep['approvals']], [SPENDER, EOA])
+        self.assertEqual(len(rep['approvals'][0]['flags']), 1)
+        self.assertEqual(len(rep['approvals'][1]['flags']), 2)
+        self.assertIn('EOA', rep['approvals'][1]['flags'][1])
+
+    def test_resolve_block_range_last_blocks_and_validation(self):
+        lo, hi = evm.resolve_block_range('base', last_blocks=500, call=lambda *a: hex(1200))
+        self.assertEqual((lo, hi), (700, 1200))
+        lo_clamped, hi_clamped = evm.resolve_block_range('base', last_blocks=500, call=lambda *a: hex(100))
+        self.assertEqual((lo_clamped, hi_clamped), (0, 100))
+        with self.assertRaises(ValueError):
+            evm.resolve_block_range('base', from_block=1, to_block=10, last_blocks=5, call=lambda *a: hex(100))
+        with self.assertRaises(ValueError):
+            evm.resolve_block_range('base')
+
+    def test_unicode_homoglyph_and_invisible_spoofing_evm_and_solana(self):
+        # Cyrillic 'С' (\u0421) in 'USDС' + zero-width space in 'U\u200bSDC'
+        evm_cyrillic = evm.impersonation_flags('base', TOKEN, 'USD\u0421', 'USD Coin')
+        self.assertTrue(any('homoglyph' in f for f in evm_cyrillic))
+
+        evm_zw = evm.impersonation_flags('base', TOKEN, 'U\u200bSDC', 'USD Coin')
+        self.assertTrue(any('invisible Unicode' in f for f in evm_zw))
+
+        sol_cyrillic = solana.mint_flags(FAKE, {'extensions': [ext('tokenMetadata', symbol='USD\u0421', name='USD Coin')]}, solana.TOKEN_2022)
+        self.assertIn('unicode_spoofing', {f['code'] for f in sol_cyrillic['flags']})
+
+        sol_zw = solana.mint_flags(FAKE, {'extensions': [ext('tokenMetadata', symbol='USDC', name='USD\u200b Coin')]}, solana.TOKEN_2022)
+        self.assertIn('unicode_spoofing', {f['code'] for f in sol_zw['flags']})
+
+    def test_sarif_and_markdown_for_nft_approvals_and_unicode_spoofing(self):
+        from wallet_guard import report
+
+        nft_res = {
+            'chain': 'ethereum',
+            'owner': OWNER,
+            'scanned_block_range': [10, 20],
+            'incomplete': False,
+            'failed_queries': [],
+            'approvals': [{
+                'collection': TOKEN,
+                'operator': EOA,
+                'approved_for_all': True,
+                'flags': [
+                    'operator approved for all tokens in collection (ApprovalForAll)',
+                    'operator has no contract code (EOA): it can transfer all NFTs in this collection directly',
+                ],
+            }],
+        }
+        sarif = report.to_sarif('evm-nft-approvals', nft_res)
+        rule_ids = {r['ruleId'] for r in sarif['runs'][0]['results']}
+        self.assertEqual(rule_ids, {'WG-EVM-NFT-APPROVAL-ALL', 'WG-EVM-NFT-EOA-OPERATOR'})
+        md = report.to_markdown('evm-nft-approvals', nft_res)
+        self.assertIn('| Collection | Operator | Flags |', md)
+
+        tok_sarif = report.to_sarif('evm-token', {
+            'chain': 'base', 'token': TOKEN, 'has_code': True, 'symbol': 'USD\u0421', 'name': 'USD Coin',
+            'flags': ["homoglyph symbol 'USD\\u0421' mimics USDC but is not the canonical USDC address on base"],
+        })
+        self.assertEqual([r['ruleId'] for r in tok_sarif['runs'][0]['results']], ['WG-UNICODE-SPOOFING'])
+
+    def test_rpc_retries_on_http_429_and_fails_fast_on_http_400(self):
+        import io
+        import urllib.error
+        from unittest.mock import patch
+        from wallet_guard import rpc
+
+        class _Resp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                pass
+
+        sleeps = []
+        attempts = {'n': 0}
+
+        def fake_urlopen(req, timeout=20):
+            attempts['n'] += 1
+            if attempts['n'] == 1:
+                raise urllib.error.HTTPError(req.full_url, 429, 'Too Many Requests', {}, None)
+            return _Resp(b'{"jsonrpc":"2.0","id":1,"result":"0x10"}')
+
+        with patch('urllib.request.urlopen', side_effect=fake_urlopen):
+            res = rpc.call('https://rpc.invalid', 'eth_blockNumber', [], retries=2, backoff=0.25, _sleep=sleeps.append)
+        self.assertEqual(res, '0x10')
+        self.assertEqual(sleeps, [0.25])
+
+        sleeps2 = []
+        with patch('urllib.request.urlopen', side_effect=urllib.error.HTTPError('https://rpc.invalid', 400, 'Bad Request', {}, None)):
+            with self.assertRaises(rpc.RpcError):
+                rpc.call('https://rpc.invalid', 'eth_blockNumber', [], retries=2, backoff=0.25, _sleep=sleeps2.append)
+        self.assertEqual(sleeps2, [])
+
+    def test_cli_evm_nft_approvals_with_last_blocks(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+        from wallet_guard import __main__ as cli
+
+        sample = {
+            'chain': 'ethereum', 'owner': OWNER, 'scanned_block_range': [500, 1000],
+            'incomplete': False, 'failed_queries': [],
+            'approvals': [{'collection': TOKEN, 'operator': EOA, 'approved_for_all': True, 'flags': ['ApprovalForAll']}],
+        }
+        buf = io.StringIO()
+        with patch.object(evm, 'resolve_block_range', return_value=(500, 1000)) as mock_range, \
+             patch.object(evm, 'nft_approvals', return_value=sample) as mock_nft:
+            with redirect_stdout(buf):
+                rc = cli.main(['evm-nft-approvals', '--chain', 'ethereum', '--owner', OWNER, '--last-blocks', '500', '--fail-on-risk'])
+        self.assertEqual(rc, 2)
+        mock_range.assert_called_once()
+        mock_nft.assert_called_once()
+
+
 if __name__ == '__main__':
     unittest.main()

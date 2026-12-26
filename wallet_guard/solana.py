@@ -14,12 +14,24 @@ reported as "expected" issuer controls instead of alarms.
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from . import rpc
 
 TOKEN, TOKEN_2022 = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'
 PROGRAMS = (TOKEN, TOKEN_2022)
 PUBKEY = re.compile(r'[1-9A-HJ-NP-Za-km-z]{32,44}\Z')
+_INVISIBLE_RE = re.compile(r'[\u200b-\u200f\u202a-\u202e\u2060\ufeff]')
+_CONFUSABLES = str.maketrans({
+    '\u0410': 'A', '\u0430': 'a', '\u0412': 'B', '\u0421': 'C', '\u0441': 'c',
+    '\u0415': 'E', '\u0435': 'e', '\u041d': 'H', '\u0406': 'I', '\u0456': 'i',
+    '\u0408': 'J', '\u041a': 'K', '\u041c': 'M', '\u041e': 'O', '\u043e': 'o',
+    '\u0420': 'P', '\u0440': 'p', '\u0405': 'S', '\u0455': 's', '\u0422': 'T',
+    '\u0425': 'X', '\u0445': 'x', '\u0423': 'Y', '\u0443': 'y',
+    '\u0391': 'A', '\u0392': 'B', '\u0395': 'E', '\u0396': 'Z', '\u0397': 'H',
+    '\u0399': 'I', '\u039a': 'K', '\u039c': 'M', '\u039d': 'N', '\u039f': 'O',
+    '\u03a1': 'P', '\u03a4': 'T', '\u03a5': 'Y', '\u03a7': 'X',
+})
 # Canonical mints, checked against mainnet getAccountInfo (2026-11-07).
 KNOWN_MINTS = {
     'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v': ('USDC', 'Circle'),
@@ -67,11 +79,20 @@ def mint_flags(mint, parsed_info, program):
         flags.append(_flag(issuer or 'medium', 'pausable', 'issuer can pause all transfers'))
     if 'nonTransferable' in ext:
         flags.append(_flag('low', 'non_transferable', 'tokens cannot be transferred (soulbound)'))
-    symbol = str((ext.get('tokenMetadata') or {}).get('symbol') or '').strip()
-    norm = re.sub(r'[^A-Z0-9]', '', symbol.upper())
-    if norm in IMPERSONATED and IMPERSONATED[norm] != mint:
-        flags.append(_flag('high', 'fake_stablecoin', f'metadata symbol {symbol} but not the canonical {norm} mint {IMPERSONATED[norm]}'))
-    name = f"{(ext.get('tokenMetadata') or {}).get('name') or ''} {symbol}".lower()
+    md = ext.get('tokenMetadata') or {}
+    symbol = str(md.get('symbol') or '').strip()
+    raw_name = str(md.get('name') or '')
+    if _INVISIBLE_RE.search(symbol) or _INVISIBLE_RE.search(raw_name):
+        flags.append(_flag('high', 'unicode_spoofing', 'token name or symbol contains invisible Unicode characters'))
+    raw_norm = re.sub(r'[^A-Z0-9]', '', symbol.upper())
+    folded = unicodedata.normalize('NFKC', _INVISIBLE_RE.sub('', symbol)).translate(_CONFUSABLES)
+    folded_norm = re.sub(r'[^A-Z0-9]', '', folded.upper())
+    if folded_norm in IMPERSONATED and IMPERSONATED[folded_norm] != mint:
+        if folded_norm != raw_norm:
+            flags.append(_flag('high', 'unicode_spoofing', f'homoglyph symbol {symbol!r} mimics {folded_norm} but not canonical mint {IMPERSONATED[folded_norm]}'))
+        else:
+            flags.append(_flag('high', 'fake_stablecoin', f'metadata symbol {symbol} but not the canonical {raw_norm} mint {IMPERSONATED[raw_norm]}'))
+    name = f'{raw_name} {symbol}'.lower()
     if re.search(r'https?://|www\.|\.com|\.io|claim|airdrop|visit', name):
         flags.append(_flag('high', 'scam_metadata', 'token name or symbol advertises a link or claim'))
     return {'mint': mint, 'program': 'token-2022' if program == TOKEN_2022 else 'spl-token',
