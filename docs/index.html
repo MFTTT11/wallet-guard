@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>wallet-guard · Solana token risk scan</title>
-<meta name="description" content="Read-only Solana wallet scan: delegates, Token-2022 permanent delegate, transfer hook, close/freeze authority and fake stablecoins. Runs in your browser.">
+<title>wallet-guard · Read-only EVM &amp; Solana token risk scan</title>
+<meta name="description" content="Read-only EVM and Solana wallet safety scanner: ERC-20 unlimited/EOA approvals, spoofed tokens, Solana delegates, and Token-2022 mint controls. Runs entirely in your browser.">
 <link rel="canonical" href="https://mfttt11.github.io/wallet-guard/">
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"wallet-guard","url":"https://mfttt11.github.io/wallet-guard/","description":"Read-only Solana wallet scan: delegates, Token-2022 permanent delegate, transfer hook, close/freeze authority and fake stablecoins. Runs in your browser.","applicationCategory":"SecurityApplication","operatingSystem":"Web","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"wallet-guard","url":"https://mfttt11.github.io/wallet-guard/","description":"Read-only EVM and Solana wallet safety scanner: ERC-20 approvals, spoofed tokens, Solana delegates, and Token-2022 mint controls. Runs in your browser.","applicationCategory":"SecurityApplication","operatingSystem":"Web","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
 <style>
   :root { --bg:#f7f7f5; --fg:#1b1b1b; --muted:#5f6368; --card:#fff; --line:#e3e3df; --high:#b3261e; --medium:#a15c00; --low:#3b6ea8; --ok:#1e7a46; }
   @media (prefers-color-scheme: dark) { :root { --bg:#121212; --fg:#ececec; --muted:#a0a0a0; --card:#1d1d1d; --line:#2e2e2e; --high:#ff8a80; --medium:#ffb74d; --low:#90caf9; --ok:#81c995; } }
@@ -14,11 +14,17 @@
   body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
   main { max-width:860px; margin:0 auto; padding:24px 16px 48px; }
   h1 { font-size:1.5rem; margin:0 0 4px; }
-  p.lead { color:var(--muted); margin:0 0 20px; }
+  p.lead { color:var(--muted); margin:0 0 18px; }
+  .tabs { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px; }
+  .tab { padding:8px 14px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--fg); font:inherit; cursor:pointer; }
+  .tab[aria-selected="true"] { background:var(--fg); color:var(--bg); border-color:var(--fg); }
+  .panel[hidden] { display:none; }
   form { display:grid; gap:8px; grid-template-columns:1fr auto; }
-  input { width:100%; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--fg); font:inherit; }
-  button { padding:10px 16px; border:0; border-radius:8px; background:var(--fg); color:var(--bg); font:inherit; cursor:pointer; }
+  .row { grid-column:1 / -1; display:grid; gap:8px; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); }
+  input, select { width:100%; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--fg); font:inherit; }
+  button[type="submit"] { padding:10px 16px; border:0; border-radius:8px; background:var(--fg); color:var(--bg); font:inherit; cursor:pointer; }
   details { grid-column:1 / -1; color:var(--muted); }
+  details > input { margin-top:6px; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-top:12px; overflow-wrap:anywhere; }
   .sum { display:flex; gap:16px; flex-wrap:wrap; }
   .pill { display:inline-block; padding:1px 8px; border-radius:999px; font-size:.8rem; border:1px solid currentColor; margin-right:6px; }
@@ -31,13 +37,63 @@
 <body>
 <main>
   <h1>wallet-guard</h1>
-  <p class="lead">Read-only Solana scan. Nothing is signed or sent; your browser asks a Solana RPC for public account data.</p>
-  <form id="f">
-    <input id="addr" placeholder="Solana wallet address" autocomplete="off" spellcheck="false" required>
-    <button type="submit">Scan</button>
-    <details><summary>RPC endpoint</summary><input id="rpc" value="https://api.mainnet-beta.solana.com" spellcheck="false"></details>
-  </form>
+  <p class="lead">Read-only EVM &amp; Solana safety scan. Nothing is signed or sent anywhere else; your browser queries a public or custom JSON-RPC directly.</p>
+
+  <div class="tabs" role="tablist" aria-label="Scanner mode">
+    <button class="tab" type="button" role="tab" id="tab-sol" aria-selected="true" data-panel="panel-sol">Solana Wallet</button>
+    <button class="tab" type="button" role="tab" id="tab-evm-tok" aria-selected="false" data-panel="panel-evm-tok">EVM Token</button>
+    <button class="tab" type="button" role="tab" id="tab-evm-app" aria-selected="false" data-panel="panel-evm-app">EVM Approvals</button>
+  </div>
+
+  <section id="panel-sol" class="panel" role="tabpanel" aria-labelledby="tab-sol">
+    <form id="f-sol">
+      <input id="sol-addr" placeholder="Solana wallet address" autocomplete="off" spellcheck="false" required>
+      <button type="submit">Scan</button>
+      <details><summary>RPC endpoint</summary><input id="sol-rpc" value="https://api.mainnet-beta.solana.com" spellcheck="false"></details>
+    </form>
+  </section>
+
+  <section id="panel-evm-tok" class="panel" role="tabpanel" aria-labelledby="tab-evm-tok" hidden>
+    <form id="f-evm-tok">
+      <div class="row">
+        <select id="tok-chain" aria-label="EVM chain">
+          <option value="ethereum">Ethereum</option>
+          <option value="base" selected>Base</option>
+          <option value="arbitrum">Arbitrum</option>
+          <option value="optimism">Optimism</option>
+          <option value="polygon">Polygon</option>
+        </select>
+      </div>
+      <input id="tok-addr" placeholder="ERC-20 token contract address (0x...)" autocomplete="off" spellcheck="false" required>
+      <button type="submit">Check</button>
+      <details><summary>Custom RPC endpoint (optional)</summary><input id="tok-rpc" placeholder="Leave blank for chain default public RPC" spellcheck="false"></details>
+    </form>
+  </section>
+
+  <section id="panel-evm-app" class="panel" role="tabpanel" aria-labelledby="tab-evm-app" hidden>
+    <form id="f-evm-app">
+      <div class="row">
+        <select id="app-chain" aria-label="EVM chain">
+          <option value="ethereum">Ethereum</option>
+          <option value="base" selected>Base</option>
+          <option value="arbitrum">Arbitrum</option>
+          <option value="optimism">Optimism</option>
+          <option value="polygon">Polygon</option>
+        </select>
+        <input id="app-from" type="number" min="0" placeholder="From block (blank = latest - 2000)">
+        <input id="app-to" type="number" min="0" placeholder="To block (blank = latest)">
+      </div>
+      <input id="app-addr" placeholder="EVM wallet owner address (0x...)" autocomplete="off" spellcheck="false" required>
+      <button type="submit">Scan</button>
+      <details><summary>Custom RPC &amp; step size (optional)</summary>
+        <input id="app-rpc" placeholder="Leave blank for chain default public RPC" spellcheck="false">
+        <input id="app-step" type="number" min="1" value="2000" placeholder="Block step (default 2000)">
+      </details>
+    </form>
+  </section>
+
   <div id="out" aria-live="polite"></div>
+
   <section class="card" style="margin-top:28px;">
     <h2 style="font-size:1.15rem; margin:0 0 8px;">Voluntary Open-Source Support &amp; Self-Hosted Gateway</h2>
     <p style="color:var(--muted); margin:0 0 12px; font-size:.9rem;">
@@ -58,27 +114,71 @@
       </ul>
     </div>
   </section>
-  <footer>Checks: token-account delegates, frozen accounts, Token-2022 PermanentDelegate, TransferHook, MintCloseAuthority, FreezeAuthority,
-    MintAuthority, transfer fees, default-frozen accounts, pausable mints, and USDC/USDT/USDG/PYUSD look-alikes. Canonical regulated stablecoins
-    are shown as expected issuer controls. A failed RPC query marks the result incomplete. Source: <a href="https://github.com/MFTTT11/wallet-guard">github.com/MFTTT11/wallet-guard</a></footer>
+
+  <footer>Checks: EVM ERC-20 unlimited &amp; EOA approvals, spoofed EVM tokens (USDC/USDT/DAI/WETH), Solana token-account delegates, frozen accounts, Token-2022 PermanentDelegate, TransferHook, MintCloseAuthority, FreezeAuthority, MintAuthority, transfer fees, default-frozen accounts, pausable mints, and USDC/USDT/USDG/PYUSD look-alikes. Canonical regulated stablecoins are shown as expected issuer controls. Any failed RPC query marks the result incomplete. Source: <a href="https://github.com/MFTTT11/wallet-guard">github.com/MFTTT11/wallet-guard</a></footer>
 </main>
 <script>
 "use strict";
 const TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
-const KNOWN = { "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v": ["USDC", "Circle"], "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB": ["USDT", "Tether"],
-  "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH": ["USDG", "Paxos (Global Dollar)"], "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo": ["PYUSD", "Paxos (PayPal USD)"] };
-const CANON = Object.fromEntries(Object.entries(KNOWN).map(([m, [s]]) => [s, m]));
+const SOL_KNOWN = {
+  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v": ["USDC", "Circle"],
+  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB": ["USDT", "Tether"],
+  "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH": ["USDG", "Paxos (Global Dollar)"],
+  "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo": ["PYUSD", "Paxos (PayPal USD)"]
+};
+const SOL_CANON = Object.fromEntries(Object.entries(SOL_KNOWN).map(([m, [s]]) => [s, m]));
+const EVM_RPC = {
+  ethereum: "https://ethereum-rpc.publicnode.com",
+  base: "https://mainnet.base.org",
+  arbitrum: "https://arb1.arbitrum.io/rpc",
+  optimism: "https://mainnet.optimism.io",
+  polygon: "https://polygon-bor-rpc.publicnode.com"
+};
+const EVM_CANON = {
+  ethereum: { USDC: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", USDT: "0xdac17f958d2ee523a2206206994597c13d831ec7", DAI: "0x6b175474e89094c44da98b954eedeac495271d0f", WETH: "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2" },
+  base: { USDC: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", WETH: "0x4200000000000000000000000000000000000006", DAI: "0x50c5725949a6f0c72e6c4a641f24049a917db0cb" },
+  arbitrum: { USDC: "0xaf88d065e77c8cc2239327c5edb3a432268e5831", USDT: "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9", WETH: "0x82af49447d8a07e3bd95bd0d56f35241523fbab1", DAI: "0xda10009cbd5d07dd0cecc66161fc93d7c9000da1" },
+  optimism: { USDC: "0x0b2c639c533813f4aa9d7837caf62653d097ff85", USDT: "0x94b008aa00579c1307b0ef2c499ad98a8ce58e58", WETH: "0x4200000000000000000000000000000000000006", DAI: "0xda10009cbd5d07dd0cecc66161fc93d7c9000da1" },
+  polygon: { USDC: "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359", USDT: "0xc2132d05d31c914a87c6611c10748aeb04b58e8f", WETH: "0x7ceb23fd6bc0add59e62ac25578270cff1b9f619", DAI: "0x8f3cf7ad23cd3cadbd9735aff958023239c6a063" }
+};
+const APPROVAL_TOPIC = "0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925";
+const UNLIMITED = 1n << 255n;
 const PUBKEY = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-let id = 0;
+const EVM_ADDR = /^0x[0-9a-fA-F]{40}$/;
+let rpcId = 0;
+
 async function rpc(url, method, params) {
-  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }) });
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }) });
+  if (!r.ok) throw new Error("HTTP " + r.status);
   const j = await r.json();
-  if (j.error) throw new Error(j.error.message || "RPC error");
+  if (!j || typeof j !== "object" || Array.isArray(j)) throw new Error("Unexpected non-object JSON-RPC response");
+  if (j.error) throw new Error(j.error.message || JSON.stringify(j.error));
   return j.result;
 }
+function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
 const flag = (severity, code, text) => ({ severity, code, text });
+
+function decodeAbiString(hex) {
+  if (!hex || typeof hex !== "string" || !hex.startsWith("0x")) return "";
+  const clean = hex.slice(2);
+  if (clean.length % 2 !== 0) return "";
+  const bytes = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  const dec = new TextDecoder("utf-8");
+  if (bytes.length === 32) {
+    let end = 32;
+    while (end > 0 && bytes[end - 1] === 0) end--;
+    return dec.decode(bytes.subarray(0, end));
+  }
+  if (bytes.length < 64) return "";
+  let len = 0;
+  for (let i = 32; i < 64; i++) len = len * 256 + bytes[i];
+  if (64 + len > bytes.length) len = Math.max(0, bytes.length - 64);
+  return dec.decode(bytes.subarray(64, 64 + len));
+}
+
 function mintFlags(mint, info) {
-  const known = KNOWN[mint], issuer = known ? "expected" : null, ext = {};
+  const known = SOL_KNOWN[mint], issuer = known ? "expected" : null, ext = {};
   for (const e of info.extensions || []) ext[e.extension] = e.state || {};
   const f = [];
   if (ext.permanentDelegate && ext.permanentDelegate.delegate) f.push(flag(issuer || "high", "permanent_delegate", "permanent delegate " + ext.permanentDelegate.delegate + " can transfer or burn tokens from any holder"));
@@ -93,17 +193,18 @@ function mintFlags(mint, info) {
   if (ext.pausableConfig) f.push(flag(issuer || "medium", "pausable", "issuer can pause all transfers"));
   if (ext.nonTransferable) f.push(flag("low", "non_transferable", "tokens cannot be transferred"));
   const md = ext.tokenMetadata || {}, sym = String(md.symbol || "").trim(), norm = sym.toUpperCase().replace(/[^A-Z0-9]/g, "");
-  if (CANON[norm] && CANON[norm] !== mint) f.push(flag("high", "fake_stablecoin", "symbol " + sym + " but not the canonical " + norm + " mint"));
+  if (SOL_CANON[norm] && SOL_CANON[norm] !== mint) f.push(flag("high", "fake_stablecoin", "symbol " + sym + " but not the canonical " + norm + " mint"));
   if (/https?:\/\/|www\.|\.com|\.io|claim|airdrop|visit/i.test((md.name || "") + " " + sym)) f.push(flag("high", "scam_metadata", "name or symbol advertises a link or claim"));
   return { mint, known: known ? known[0] + " (" + known[1] + ")" : null, symbol: sym || (known ? known[0] : null), flags: f };
 }
-async function scan(owner, url) {
+
+async function scanSolana(owner, url) {
   const accounts = [], failed = [], mints = {};
   for (const program of [TOKEN, TOKEN_2022]) {
     try {
       const res = await rpc(url, "getTokenAccountsByOwner", [owner, { programId: program }, { encoding: "jsonParsed", commitment: "finalized" }]);
-      for (const acc of res.value || []) {
-        const info = ((acc.account || {}).data || {}).parsed?.info || {}, f = [];
+      for (const acc of (res && res.value) || []) {
+        const info = (((acc.account || {}).data || {}).parsed || {}).info || {}, f = [];
         if (info.delegate) f.push(flag("high", "delegate", "delegate " + info.delegate + " may move " + ((info.delegatedAmount || {}).uiAmountString || "?") + " tokens"));
         if (info.state === "frozen") f.push(flag("medium", "frozen", "account is frozen by the mint authority"));
         accounts.push({ account: acc.pubkey, mint: info.mint, amount: (info.tokenAmount || {}).uiAmountString, flags: f });
@@ -116,14 +217,80 @@ async function scan(owner, url) {
     const batch = keys.slice(i, i + 100);
     try {
       const res = await rpc(url, "getMultipleAccounts", [batch, { encoding: "jsonParsed", commitment: "finalized" }]);
-      (res.value || []).forEach((v, k) => { const p = ((v || {}).data || {}).parsed; if (p && p.type === "mint") reports[batch[k]] = mintFlags(batch[k], p.info || {}); else failed.push("mint " + batch[k] + " unreadable"); });
+      const vals = res && Array.isArray(res.value) ? res.value : null;
+      if (!vals) { failed.push("getMultipleAccounts: unexpected response"); continue; }
+      for (let k = 0; k < batch.length; k++) {
+        const v = k < vals.length ? vals[k] : null;
+        const p = ((v || {}).data || {}).parsed;
+        if (p && p.type === "mint") reports[batch[k]] = mintFlags(batch[k], p.info || {});
+        else failed.push("mint " + batch[k] + " unreadable");
+      }
     } catch (e) { failed.push("getMultipleAccounts: " + e.message); }
   }
   for (const a of accounts) a.mintReport = reports[a.mint] || null;
   return { accounts, failed };
 }
-function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
-function render(owner, r) {
+
+async function scanEvmToken(chain, token, url) {
+  const addr = token.toLowerCase();
+  const code = await rpc(url, "eth_getCode", [addr, "latest"]);
+  const hasCode = code !== null && code !== "0x" && code !== "0x0";
+  let name = null, symbol = null;
+  try { name = decodeAbiString(await rpc(url, "eth_call", [{ to: addr, data: "0x06fdde03" }, "latest"])); } catch (_) {}
+  try { symbol = decodeAbiString(await rpc(url, "eth_call", [{ to: addr, data: "0x95d89b41" }, "latest"])); } catch (_) {}
+  const flags = [];
+  const canon = EVM_CANON[chain] || {};
+  const norm = String(symbol || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (canon[norm] && canon[norm] !== addr) flags.push(flag("high", "impersonation", "symbol " + norm + " but not the canonical " + norm + " address on " + chain + " (" + canon[norm] + ")"));
+  if (/https?:\/\/|www\.|\.com|\.io|claim|airdrop|visit|reward/i.test((symbol || "") + " " + (name || ""))) flags.push(flag("high", "scam_meta", "name or symbol advertises a link or claim (common scam pattern)"));
+  if (!hasCode) flags.push(flag("medium", "no_code", "no contract code at this address"));
+  return { chain, token: addr, hasCode, name, symbol, flags };
+}
+
+async function scanEvmApprovals(chain, owner, fromBlock, toBlock, step, url) {
+  const addr = owner.toLowerCase();
+  if (toBlock === null) toBlock = Number(BigInt(await rpc(url, "eth_blockNumber", [])));
+  if (fromBlock === null) fromBlock = Math.max(0, toBlock - 2000);
+  if (fromBlock < 0 || toBlock < fromBlock || toBlock - fromBlock > 2000000) throw new Error("block range must be non-negative, ascending, and at most 2,000,000 blocks");
+  if (step <= 0) throw new Error("step must be a positive integer");
+  const topicOwner = "0x" + "0".repeat(24) + addr.slice(2);
+  const pairs = new Set(), failed = [];
+  for (let start = fromBlock; start <= toBlock; start += step) {
+    const end = Math.min(start + step - 1, toBlock);
+    try {
+      const logs = await rpc(url, "eth_getLogs", [{ fromBlock: "0x" + start.toString(16), toBlock: "0x" + end.toString(16), topics: [APPROVAL_TOPIC, topicOwner] }]);
+      for (const log of logs || []) {
+        const topics = log.topics || [];
+        if (topics.length >= 3) pairs.add(log.address.toLowerCase() + "|" + "0x" + topics[2].slice(-40).toLowerCase());
+      }
+    } catch (e) { failed.push("eth_getLogs [" + start + ".." + end + "]: " + e.message); }
+  }
+  const approvals = [];
+  for (const key of Array.from(pairs).sort()) {
+    const [token, spender] = key.split("|");
+    const data = "0xdd62ed3e" + addr.slice(2).padStart(64, "0") + spender.slice(2).padStart(64, "0");
+    let allowance;
+    try {
+      const raw = await rpc(url, "eth_call", [{ to: token, data }, "latest"]);
+      if (!raw || raw === "0x") throw new Error("empty allowance response");
+      allowance = BigInt(raw);
+    } catch (e) { failed.push("allowance " + token + " -> " + spender + ": " + e.message); continue; }
+    if (allowance === 0n) continue;
+    const flags = [];
+    if (allowance >= UNLIMITED) flags.push(flag("high", "unlimited", "unlimited allowance"));
+    try {
+      const code = await rpc(url, "eth_getCode", [spender, "latest"]);
+      if (!code || code === "0x" || code === "0x0") flags.push(flag("high", "eoa", "spender has no contract code (EOA): it can move these tokens directly"));
+    } catch (e) {
+      failed.push("eth_getCode " + spender + ": " + e.message);
+      flags.push(flag("medium", "unknown_code", "spender code unknown (query failed)"));
+    }
+    approvals.push({ token, spender, allowance: allowance.toString(), flags });
+  }
+  return { chain, owner: addr, range: [fromBlock, toBlock], approvals, failed };
+}
+
+function renderSolana(r) {
   const out = document.getElementById("out"); out.replaceChildren();
   const counts = { high: 0, medium: 0, low: 0, expected: 0 };
   const risky = r.accounts.filter(a => { const fl = a.flags.concat((a.mintReport || {}).flags || []); fl.forEach(x => counts[x.severity]++); return a.flags.length || fl.some(x => x.severity !== "expected"); });
@@ -141,12 +308,85 @@ function render(owner, r) {
     c.append(ul); out.append(c);
   }
 }
-document.getElementById("f").addEventListener("submit", async ev => {
+
+function renderEvmToken(r) {
+  const out = document.getElementById("out"); out.replaceChildren();
+  const sum = el("div", "card sum");
+  sum.append(el("span", "", r.chain), el("span", "", (r.symbol || "?") + (r.name ? " · " + r.name : "")),
+    el("span", r.hasCode ? "ok" : "medium", r.hasCode ? "contract code present" : "no contract code"),
+    el("span", r.flags.length ? "high" : "ok", r.flags.length ? r.flags.length + " flag(s)" : "no impersonation flags"));
+  out.append(sum);
+  const c = el("div", "card");
+  c.append(el("code", "muted", r.token));
+  if (r.flags.length) {
+    const ul = el("ul");
+    for (const x of r.flags) { const li = el("li"); li.append(el("span", "pill " + x.severity, x.severity), document.createTextNode(x.text)); ul.append(li); }
+    c.append(ul);
+  } else {
+    c.append(el("div", "ok", "No impersonation, scam metadata, or missing-code flags detected."));
+  }
+  out.append(c);
+}
+
+function renderEvmApprovals(r) {
+  const out = document.getElementById("out"); out.replaceChildren();
+  const flagged = r.approvals.filter(a => a.flags.length).length;
+  const sum = el("div", "card sum");
+  sum.append(el("span", "", r.chain + " blocks " + r.range[0] + ".." + r.range[1]),
+    el("span", "", r.approvals.length + " active approval(s)"),
+    el("span", flagged ? "high" : "ok", flagged + " flagged"),
+    el("span", r.failed.length ? "high" : "ok", r.failed.length ? "INCOMPLETE — not a clean result" : "complete scan"));
+  out.append(sum);
+  if (r.failed.length) { const c = el("div", "card"); c.append(el("strong", "high", "Failed queries")); const ul = el("ul"); r.failed.forEach(x => ul.append(el("li", "", x))); c.append(ul); out.append(c); }
+  if (!r.approvals.length && !r.failed.length) out.append(el("div", "card ok", "No non-zero ERC-20 approvals found in the scanned block range."));
+  for (const a of r.approvals) {
+    const c = el("div", "card");
+    c.append(el("div", "", "Token " + a.token), el("code", "muted", "Spender " + a.spender + " · allowance " + a.allowance));
+    if (a.flags.length) {
+      const ul = el("ul");
+      for (const x of a.flags) { const li = el("li"); li.append(el("span", "pill " + x.severity, x.severity), document.createTextNode(x.text)); ul.append(li); }
+      c.append(ul);
+    }
+    out.append(c);
+  }
+}
+
+document.querySelectorAll(".tab").forEach(btn => btn.addEventListener("click", () => {
+  document.querySelectorAll(".tab").forEach(b => b.setAttribute("aria-selected", String(b === btn)));
+  document.querySelectorAll(".panel").forEach(p => { p.hidden = p.id !== btn.dataset.panel; });
+  document.getElementById("out").replaceChildren();
+}));
+
+document.getElementById("f-sol").addEventListener("submit", async ev => {
   ev.preventDefault();
-  const owner = document.getElementById("addr").value.trim(), url = document.getElementById("rpc").value.trim(), out = document.getElementById("out");
+  const owner = document.getElementById("sol-addr").value.trim(), url = document.getElementById("sol-rpc").value.trim(), out = document.getElementById("out");
   if (!PUBKEY.test(owner)) { out.replaceChildren(el("div", "card high", "Not a valid Solana address.")); return; }
-  out.replaceChildren(el("div", "card muted", "Scanning…"));
-  try { render(owner, await scan(owner, url)); } catch (e) { out.replaceChildren(el("div", "card high", "Scan failed: " + e.message)); }
+  out.replaceChildren(el("div", "card muted", "Scanning Solana accounts…"));
+  try { renderSolana(await scanSolana(owner, url)); } catch (e) { out.replaceChildren(el("div", "card high", "Scan failed: " + e.message)); }
+});
+
+document.getElementById("f-evm-tok").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const chain = document.getElementById("tok-chain").value, token = document.getElementById("tok-addr").value.trim();
+  const url = document.getElementById("tok-rpc").value.trim() || EVM_RPC[chain], out = document.getElementById("out");
+  if (!EVM_ADDR.test(token)) { out.replaceChildren(el("div", "card high", "Not a valid EVM address (expected 0x + 40 hex chars).")); return; }
+  out.replaceChildren(el("div", "card muted", "Inspecting EVM token…"));
+  try { renderEvmToken(await scanEvmToken(chain, token, url)); } catch (e) { out.replaceChildren(el("div", "card high", "Scan failed: " + e.message)); }
+});
+
+document.getElementById("f-evm-app").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const chain = document.getElementById("app-chain").value, owner = document.getElementById("app-addr").value.trim();
+  const url = document.getElementById("app-rpc").value.trim() || EVM_RPC[chain], out = document.getElementById("out");
+  const rawFrom = document.getElementById("app-from").value.trim(), rawTo = document.getElementById("app-to").value.trim();
+  const step = Number(document.getElementById("app-step").value.trim() || "2000");
+  if (!EVM_ADDR.test(owner)) { out.replaceChildren(el("div", "card high", "Not a valid EVM address (expected 0x + 40 hex chars).")); return; }
+  out.replaceChildren(el("div", "card muted", "Scanning EVM approvals…"));
+  try {
+    const fromBlock = rawFrom === "" ? null : Number(rawFrom);
+    const toBlock = rawTo === "" ? null : Number(rawTo);
+    renderEvmApprovals(await scanEvmApprovals(chain, owner, fromBlock, toBlock, step, url));
+  } catch (e) { out.replaceChildren(el("div", "card high", "Scan failed: " + e.message)); }
 });
 </script>
 </body>

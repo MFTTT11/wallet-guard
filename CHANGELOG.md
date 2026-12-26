@@ -2,6 +2,17 @@
 
 All notable changes to `wallet-guard` are documented in this file.
 
+## [0.5.0] - 2026-12-26
+
+### Added
+- Reusable composite GitHub Action (`action.yml`) supporting `evm-approvals`, `evm-token`, `solana-scan`, and `solana-mint` with automatic `$GITHUB_STEP_SUMMARY` Markdown output and SARIF file export.
+- `--format {json,markdown,sarif}` and `--output <path>` flags across all CLI scan subcommands, including SARIF 2.1.0 output (`wallet_guard/report.py`) compatible with GitHub Code Scanning.
+- Dual-chain browser scanner in `docs/index.html` adding **EVM Token** and **EVM Approvals** tabs alongside **Solana Wallet** scanning with zero external dependencies.
+
+### Fixed
+- Browser scanner `scanSolana()` now marks missing mints as failed and sets the scan incomplete when `getMultipleAccounts` returns a truncated or non-array `value`.
+- Browser JSON-RPC helper now validates HTTP status codes and rejects non-object JSON-RPC responses.
+
 ## [0.4.0] - 2026-12-26
 
 ### Added

@@ -1,0 +1,108 @@
+name: "wallet-guard"
+description: "Read-only EVM and Solana wallet safety scanner with JSON, Markdown, and SARIF 2.1.0 output."
+author: "MFTTT11"
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  command:
+    description: "Subcommand to run: evm-approvals, evm-token, solana-scan, or solana-mint"
+    required: true
+  chain:
+    description: "EVM chain (ethereum, base, arbitrum, optimism, polygon) for evm-* commands"
+    required: false
+    default: ""
+  address:
+    description: "Wallet owner, EVM token, or Solana mint address"
+    required: true
+  from-block:
+    description: "Start block for evm-approvals"
+    required: false
+    default: ""
+  to-block:
+    description: "End block for evm-approvals"
+    required: false
+    default: ""
+  step:
+    description: "eth_getLogs block chunk size for evm-approvals"
+    required: false
+    default: "2000"
+  rpc-url:
+    description: "Optional custom JSON-RPC endpoint URL"
+    required: false
+    default: ""
+  format:
+    description: "Output format: json, markdown, or sarif"
+    required: false
+    default: "markdown"
+  output-file:
+    description: "Optional file path to write the formatted report (e.g. wallet-guard.sarif)"
+    required: false
+    default: ""
+  fail-on-risk:
+    description: "Fail the workflow step (exit code 2) if risks or incomplete RPC scans are found"
+    required: false
+    default: "true"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run wallet-guard
+      shell: bash
+      env:
+        PYTHONPATH: "${{ github.action_path }}"
+        WG_CMD: "${{ inputs.command }}"
+        WG_CHAIN: "${{ inputs.chain }}"
+        WG_ADDR: "${{ inputs.address }}"
+        WG_FROM: "${{ inputs.from-block }}"
+        WG_TO: "${{ inputs.to-block }}"
+        WG_STEP: "${{ inputs.step }}"
+        WG_RPC: "${{ inputs.rpc-url }}"
+        WG_FMT: "${{ inputs.format }}"
+        WG_OUT: "${{ inputs.output-file }}"
+        WG_FAIL: "${{ inputs.fail-on-risk }}"
+      run: |
+        set -euo pipefail
+        args=("$WG_CMD")
+        case "$WG_CMD" in
+          evm-approvals)
+            args+=(--chain "$WG_CHAIN" --owner "$WG_ADDR" --from-block "$WG_FROM" --to-block "$WG_TO" --step "$WG_STEP")
+            ;;
+          evm-token)
+            args+=(--chain "$WG_CHAIN" --token "$WG_ADDR")
+            ;;
+          solana-scan|solana-delegates)
+            args+=(--owner "$WG_ADDR")
+            ;;
+          solana-mint)
+            args+=(--mint "$WG_ADDR")
+            ;;
+          *)
+            echo "Unsupported command: $WG_CMD" >&2
+            exit 1
+            ;;
+        esac
+        if [[ -n "$WG_RPC" ]]; then
+          args+=(--rpc-url "$WG_RPC")
+        fi
+        args+=(--format "$WG_FMT")
+        if [[ -n "$WG_OUT" ]]; then
+          args+=(--output "$WG_OUT")
+        fi
+        if [[ "$WG_FAIL" == "true" ]]; then
+          args+=(--fail-on-risk)
+        fi
+        set +e
+        out="$(python3 -m wallet_guard "${args[@]}")"
+        rc=$?
+        set -e
+        if [[ -n "$out" ]]; then
+          printf '%s\n' "$out"
+          if [[ "$WG_FMT" == "markdown" && -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+            printf '%s\n' "$out" >> "$GITHUB_STEP_SUMMARY"
+          fi
+        elif [[ -n "$WG_OUT" && -f "$WG_OUT" && "$WG_FMT" == "markdown" && -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+          cat "$WG_OUT" >> "$GITHUB_STEP_SUMMARY"
+        fi
+        exit $rc

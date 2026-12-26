@@ -14,11 +14,21 @@ import json
 import sys
 import urllib.parse
 
-from . import __version__, evm, rpc, solana, x402
+from . import __version__, evm, report, rpc, solana, x402
 
 
-def _print(data):
-    print(json.dumps(data, indent=2, ensure_ascii=False))
+def _emit(cmd, data, fmt='json', output_path=None):
+    if fmt == 'markdown':
+        text = report.to_markdown(cmd, data)
+    elif fmt == 'sarif':
+        text = json.dumps(report.to_sarif(cmd, data), indent=2, ensure_ascii=False) + '\n'
+    else:
+        text = json.dumps(data, indent=2, ensure_ascii=False) + '\n'
+    if output_path:
+        with open(output_path, 'w', encoding='utf-8') as fh:
+            fh.write(text)
+    else:
+        sys.stdout.write(text)
 
 
 def _has_risk(cmd, result):
@@ -66,6 +76,13 @@ def make_handler(pay_to, price, network, facilitator_url):
     return Handler
 
 
+def _add_common_scan_args(parser):
+    parser.add_argument('--rpc-url', default=None, help='custom JSON-RPC endpoint URL')
+    parser.add_argument('--format', choices=('json', 'markdown', 'sarif'), default='json', help='output format (default: json)')
+    parser.add_argument('--output', default=None, help='write formatted report to file instead of stdout')
+    parser.add_argument('--fail-on-risk', action='store_true', help='exit with code 2 when risk flags or incomplete scans are reported')
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog='wallet-guard', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--version', action='version', version=f'%(prog)s {__version__}')
@@ -76,24 +93,20 @@ def main(argv=None):
     a.add_argument('--from-block', type=int, required=True)
     a.add_argument('--to-block', type=int, required=True)
     a.add_argument('--step', type=int, default=2000, help='block chunk size for eth_getLogs (default: 2000)')
-    a.add_argument('--rpc-url', default=None, help='custom JSON-RPC endpoint URL')
-    a.add_argument('--fail-on-risk', action='store_true', help='exit with code 2 when risk flags or incomplete scans are reported')
+    _add_common_scan_args(a)
 
     t = sub.add_parser('evm-token')
     t.add_argument('--chain', choices=sorted(rpc.EVM_RPC), required=True)
     t.add_argument('--token', required=True)
-    t.add_argument('--rpc-url', default=None, help='custom JSON-RPC endpoint URL')
-    t.add_argument('--fail-on-risk', action='store_true', help='exit with code 2 when risk flags are reported')
+    _add_common_scan_args(t)
 
     s = sub.add_parser('solana-scan', aliases=['solana-delegates'])
     s.add_argument('--owner', required=True)
-    s.add_argument('--rpc-url', default=None, help='custom Solana JSON-RPC endpoint URL')
-    s.add_argument('--fail-on-risk', action='store_true', help='exit with code 2 when risk flags or incomplete scans are reported')
+    _add_common_scan_args(s)
 
     m = sub.add_parser('solana-mint')
     m.add_argument('--mint', required=True)
-    m.add_argument('--rpc-url', default=None, help='custom Solana JSON-RPC endpoint URL')
-    m.add_argument('--fail-on-risk', action='store_true', help='exit with code 2 when non-expected risk flags are reported')
+    _add_common_scan_args(m)
 
     v = sub.add_parser('serve')
     v.add_argument('--pay-to', required=True)
@@ -119,7 +132,7 @@ def main(argv=None):
             print(f'wallet-guard x402 API on http://{args.host}:{args.port}/token', file=sys.stderr)
             server.serve_forever()
             return 0
-        _print(result)
+        _emit(args.cmd, result, fmt=args.format, output_path=args.output)
         if getattr(args, 'fail_on_risk', False) and _has_risk(args.cmd, result):
             return 2
     except (ValueError, rpc.RpcError, OSError) as exc:

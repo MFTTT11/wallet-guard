@@ -283,5 +283,130 @@ class EdgeCaseAndCliTest(unittest.TestCase):
         self.assertIn('ValueError', err.getvalue())
 
 
+class ReportAndActionTest(unittest.TestCase):
+    def test_sarif_output_for_evm_and_incomplete_scan(self):
+        from wallet_guard import __version__, report
+
+        evm_result = {
+            'chain': 'base',
+            'owner': OWNER,
+            'scanned_block_range': [100, 200],
+            'incomplete': True,
+            'failed_queries': [{'query': 'eth_getLogs', 'blocks': [150, 200], 'error': 'RpcError: limit'}],
+            'approvals': [
+                {'token': TOKEN, 'spender': SPENDER, 'allowance': str(2 ** 256 - 1), 'flags': ['unlimited allowance']},
+                {'token': TOKEN, 'spender': EOA, 'allowance': '5', 'flags': ['spender has no contract code (EOA): it can move these tokens directly']},
+            ],
+        }
+        doc = report.to_sarif('evm-approvals', evm_result)
+        self.assertEqual(doc['version'], '2.1.0')
+        self.assertEqual(doc['$schema'], report.SARIF_SCHEMA)
+        run = doc['runs'][0]
+        self.assertEqual(run['tool']['driver']['version'], __version__)
+        rule_ids = {r['ruleId'] for r in run['results']}
+        self.assertEqual(rule_ids, {'WG-INCOMPLETE-SCAN', 'WG-EVM-UNLIMITED', 'WG-EVM-EOA-SPENDER'})
+        defined_ids = {r['id'] for r in run['tool']['driver']['rules']}
+        self.assertEqual(defined_ids, rule_ids)
+
+    def test_sarif_excludes_expected_solana_controls(self):
+        from wallet_guard import report
+
+        sol_mint = {
+            'mint': USDG,
+            'program': solana.TOKEN_2022,
+            'known': 'USDG (Paxos (Global Dollar))',
+            'symbol': 'USDG',
+            'flags': [
+                {'severity': 'expected', 'code': 'permanent_delegate', 'text': 'expected issuer control'},
+            ],
+        }
+        doc = report.to_sarif('solana-mint', sol_mint)
+        self.assertEqual(doc['runs'][0]['results'], [])
+        self.assertEqual(doc['runs'][0]['tool']['driver']['rules'], [])
+
+        sol_scan = {
+            'owner': OWNER_SOL,
+            'incomplete': False,
+            'failed_queries': [],
+            'token_accounts': 1,
+            'severity_counts': {'high': 1, 'medium': 0, 'low': 0, 'expected': 1},
+            'accounts': [{
+                'account': 'Acc1',
+                'mint': USDG,
+                'amount': '10',
+                'flags': [{'severity': 'high', 'code': 'delegate', 'text': 'delegate Bad1'}],
+                'mint_report': sol_mint,
+            }],
+        }
+        scan_doc = report.to_sarif('solana-scan', sol_scan)
+        self.assertEqual([r['ruleId'] for r in scan_doc['runs'][0]['results']], ['WG-SOL-DELEGATE'])
+
+    def test_markdown_output_covers_all_commands_and_incomplete_warning(self):
+        from wallet_guard import report
+
+        md_app = report.to_markdown('evm-approvals', {
+            'chain': 'base', 'owner': OWNER, 'scanned_block_range': [1, 10],
+            'incomplete': True, 'failed_queries': [{'query': 'eth_getLogs', 'error': 'timeout'}],
+            'approvals': [{'token': TOKEN, 'spender': SPENDER, 'allowance': '99', 'flags': ['unlimited allowance']}],
+        })
+        self.assertIn('WARNING: INCOMPLETE SCAN', md_app)
+        self.assertIn('| Token | Spender | Allowance | Flags |', md_app)
+
+        md_tok = report.to_markdown('evm-token', {
+            'chain': 'ethereum', 'token': TOKEN, 'has_code': True, 'symbol': 'USDC', 'name': 'Fake', 'flags': ['spoofed'],
+        })
+        self.assertIn('**Flag:** spoofed', md_tok)
+
+        md_sol = report.to_markdown('solana-scan', {
+            'owner': OWNER_SOL, 'token_accounts': 2, 'incomplete': False,
+            'severity_counts': {'high': 0, 'medium': 0, 'low': 0}, 'accounts': [],
+        })
+        self.assertIn('no delegates, risky mint controls', md_sol)
+
+        md_mint = report.to_markdown('solana-mint', {
+            'mint': USDG, 'program': solana.TOKEN_2022, 'symbol': 'USDG', 'known': 'USDG',
+            'flags': [{'severity': 'expected', 'code': 'permanent_delegate', 'text': 'issuer'}],
+        })
+        self.assertIn('permanent_delegate', md_mint)
+
+    def test_cli_format_markdown_and_sarif_output_file(self):
+        import io
+        import os
+        import tempfile
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+        from wallet_guard import __main__ as cli
+
+        fake_tok = {'chain': 'base', 'token': TOKEN, 'has_code': True, 'symbol': 'USDC', 'name': 'Fake USDC', 'flags': ['symbol USDC but not canonical']}
+        buf = io.StringIO()
+        with patch.object(evm, 'token_info', return_value=fake_tok):
+            with redirect_stdout(buf):
+                rc = cli.main(['evm-token', '--chain', 'base', '--token', TOKEN, '--format', 'markdown'])
+        self.assertEqual(rc, 0)
+        self.assertIn('## wallet-guard (`evm-token`)', buf.getvalue())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sarif_path = os.path.join(tmp, 'report.sarif')
+            out_buf = io.StringIO()
+            with patch.object(evm, 'token_info', return_value=fake_tok):
+                with redirect_stdout(out_buf):
+                    rc2 = cli.main(['evm-token', '--chain', 'base', '--token', TOKEN, '--format', 'sarif', '--output', sarif_path, '--fail-on-risk'])
+            self.assertEqual(rc2, 2)
+            self.assertEqual(out_buf.getvalue(), '')
+            with open(sarif_path, encoding='utf-8') as fh:
+                parsed = json.load(fh)
+            self.assertEqual(parsed['version'], '2.1.0')
+            self.assertEqual(parsed['runs'][0]['results'][0]['ruleId'], 'WG-EVM-IMPERSONATION')
+
+    def test_github_action_manifest_present(self):
+        import pathlib
+
+        action_file = pathlib.Path(__file__).resolve().parent.parent / 'action.yml'
+        text = action_file.read_text(encoding='utf-8')
+        self.assertIn('using: "composite"', text)
+        self.assertIn('python3 -m wallet_guard', text)
+        self.assertIn('GITHUB_STEP_SUMMARY', text)
+
+
 if __name__ == '__main__':
     unittest.main()

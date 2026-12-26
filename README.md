@@ -6,24 +6,46 @@
 
 Read-only safety checks for crypto wallets. Standard library only, no keys, no transactions.
 
-**Try it in the browser (no install):** https://mfttt11.github.io/wallet-guard/ — a single static page that asks a Solana RPC for public data from your browser. Nothing is signed or sent anywhere else.
+**Try it in the browser (no install):** https://mfttt11.github.io/wallet-guard/ — a single zero-dependency static page that checks **Solana wallets** (SPL + Token-2022) and **EVM tokens / ERC-20 approvals** directly from your browser via JSON-RPC. Nothing is signed or sent anywhere else.
 
 - **EVM approvals:** finds ERC-20 `Approval` events of an owner in a block range, reads the current allowance and flags unlimited allowances and spenders without contract code.
 - **Fake tokens:** flags tokens that use a well-known symbol (USDC, USDT, DAI, WETH) at a non-canonical address, or advertise links/claims in their name.
 - **Solana (SPL + Token-2022):** token-account delegates and frozen accounts; mint risks: PermanentDelegate, TransferHook, MintCloseAuthority, FreezeAuthority, MintAuthority, transfer fees, default-frozen accounts, pausable mints, and USDC / USDT / USDG / PYUSD look-alikes. Canonical regulated stablecoins (USDG and PYUSD carry a permanent delegate, a transfer hook and a close authority by design) are reported as `expected` issuer controls, not alarms.
+- **CI / Code Scanning (SARIF 2.1.0 & Markdown):** export `--format sarif` for GitHub Code Scanning, `--format markdown` for pull request / step summaries, or run the reusable GitHub Action (`MFTTT11/wallet-guard@v0.5.0`).
 - **Paid API (optional, x402):** `serve` answers `402 Payment Required` with USDC payment requirements and runs the check after a facilitator verifies and settles the payment. **Status: optional module tested with simulated facilitator responses only. It is not a hosted service and has not processed a real payment.**
 
 ```bash
 python3 -m pip install -e .
 wallet-guard --version
 python3 -m wallet_guard evm-approvals --chain base --owner 0xYourAddress --from-block 30000000 --to-block 30050000 --step 1000 --rpc-url https://your-rpc.example
-python3 -m wallet_guard evm-token --chain ethereum --token 0xTokenAddress --fail-on-risk
-python3 -m wallet_guard solana-scan --owner YourSolanaAddress --fail-on-risk
+python3 -m wallet_guard evm-token --chain ethereum --token 0xTokenAddress --format markdown --fail-on-risk
+python3 -m wallet_guard solana-scan --owner YourSolanaAddress --format sarif --output wallet-guard.sarif --fail-on-risk
 python3 -m wallet_guard solana-mint --mint 2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH
 python3 -m wallet_guard serve --pay-to 0xYourAddress --price 0.01 --network base-sepolia
 ```
 
 Pass `--fail-on-risk` in scripts or CI pipelines to exit with status code `2` whenever risk flags or incomplete RPC scans are reported (`0` when clean, `1` on invalid input or fatal RPC errors).
+
+### GitHub Action & SARIF Code Scanning
+
+Use the composite action on a schedule to monitor treasury wallets or verify token addresses in CI, writing Markdown summaries to `$GITHUB_STEP_SUMMARY` or uploading SARIF 2.1.0 alerts to GitHub Security:
+
+```yaml
+- name: Scan Solana treasury wallet
+  uses: MFTTT11/wallet-guard@v0.5.0
+  with:
+    command: solana-scan
+    address: ${{ vars.TREASURY_SOL_ADDRESS }}
+    format: sarif
+    output-file: wallet-guard.sarif
+    fail-on-risk: "true"
+
+- name: Upload SARIF report
+  if: always()
+  uses: github/codeql-action/upload-sarif@v3
+  with:
+    sarif_file: wallet-guard.sarif
+```
 
 Every report says what was actually scanned. If any RPC query fails, `incomplete` is `true` and the failed queries are listed; an incomplete report is **not** a clean bill of health.
 
