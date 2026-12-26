@@ -11,7 +11,7 @@ Contributions are welcome, especially new risk detectors, canonical token regist
 ## Local Development
 
 ```bash
-python3 -m pip install --no-build-isolation --no-deps -e .
+python3 -m pip install -e .
 python3 -m unittest discover -s tests -v
 ```
 
