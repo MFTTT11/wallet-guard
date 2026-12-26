@@ -1,5 +1,9 @@
 # wallet-guard
 
+[![CI](https://github.com/MFTTT11/wallet-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/MFTTT11/wallet-guard/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
+
 Read-only safety checks for crypto wallets. Standard library only, no keys, no transactions.
 
 **Try it in the browser (no install):** https://mfttt11.github.io/wallet-guard/ — a single static page that asks a Solana RPC for public data from your browser. Nothing is signed or sent anywhere else.
@@ -10,12 +14,16 @@ Read-only safety checks for crypto wallets. Standard library only, no keys, no t
 - **Paid API (optional, x402):** `serve` answers `402 Payment Required` with USDC payment requirements and runs the check after a facilitator verifies and settles the payment. **Status: optional module tested with simulated facilitator responses only. It is not a hosted service and has not processed a real payment.**
 
 ```bash
-python3 -m wallet_guard evm-approvals --chain base --owner 0xYourAddress --from-block 30000000 --to-block 30050000
-python3 -m wallet_guard evm-token --chain ethereum --token 0xTokenAddress
-python3 -m wallet_guard solana-scan --owner YourSolanaAddress
+python3 -m pip install -e .
+wallet-guard --version
+python3 -m wallet_guard evm-approvals --chain base --owner 0xYourAddress --from-block 30000000 --to-block 30050000 --step 1000 --rpc-url https://your-rpc.example
+python3 -m wallet_guard evm-token --chain ethereum --token 0xTokenAddress --fail-on-risk
+python3 -m wallet_guard solana-scan --owner YourSolanaAddress --fail-on-risk
 python3 -m wallet_guard solana-mint --mint 2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH
 python3 -m wallet_guard serve --pay-to 0xYourAddress --price 0.01 --network base-sepolia
 ```
+
+Pass `--fail-on-risk` in scripts or CI pipelines to exit with status code `2` whenever risk flags or incomplete RPC scans are reported (`0` when clean, `1` on invalid input or fatal RPC errors).
 
 Every report says what was actually scanned. If any RPC query fails, `incomplete` is `true` and the failed queries are listed; an incomplete report is **not** a clean bill of health.
 

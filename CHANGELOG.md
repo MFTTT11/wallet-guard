@@ -1,0 +1,27 @@
+# Changelog
+
+All notable changes to `wallet-guard` are documented in this file.
+
+## [0.4.0] - 2026-12-26
+
+### Added
+- `--rpc-url` flag on `evm-approvals`, `evm-token`, `solana-scan`, and `solana-mint` so users can query private or custom RPC endpoints directly from the CLI.
+- `--step` flag on `evm-approvals` to tune `eth_getLogs` chunk size against strict RPC limits.
+- `--fail-on-risk` flag (exit code `2`) for automated CI and monitoring checks when risk flags or incomplete scans are detected.
+- `--version` flag and complete PEP 621 `pyproject.toml` packaging metadata.
+- GitHub Actions CI test matrix across Python 3.10–3.13, plus `SECURITY.md` and `CONTRIBUTING.md`.
+
+### Fixed
+- Solana `scan()` now records missing mint accounts and sets `incomplete: true` if `getMultipleAccounts` returns a truncated or non-list `value` array.
+- EVM `approvals()` now validates non-negative block bounds and positive `step` values.
+- JSON-RPC client validates object responses and reports the current package version in `User-Agent`.
+
+## [0.3.0] - 2026-11-16
+- Added static browser scanner on GitHub Pages (`docs/index.html`) for read-only client-side Solana inspection.
+- Added canonical regulated stablecoin (`USDG`, `PYUSD`) handling as `expected` controls instead of false alarms.
+
+## [0.2.0] - 2026-11-08
+- Added Solana SPL and Token-2022 mint extension risk detection (`PermanentDelegate`, `TransferHook`, `MintCloseAuthority`, `TransferFeeConfig`, `DefaultAccountState`, `Pausable`, `NonTransferable`) and stablecoin impersonation checks.
+
+## [0.1.0] - 2026-11-07
+- Initial release with read-only EVM ERC-20 approval scanning, spoofed token detection, and optional x402 payment-gated HTTP endpoint.

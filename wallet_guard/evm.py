@@ -44,8 +44,8 @@ def _decode_string(hexdata):
     return data[64:64 + length].decode('utf-8', 'replace')
 
 
-def token_info(chain, token, call=rpc.call):
-    url = rpc.EVM_RPC[chain]
+def token_info(chain, token, call=rpc.call, url=None):
+    url = url or rpc.EVM_RPC[chain]
     token = _addr(token)
     code = call(url, 'eth_getCode', [token, 'latest'])
     info = {'token': token, 'chain': chain, 'has_code': code not in (None, '0x', '0x0')}
@@ -72,16 +72,18 @@ def impersonation_flags(chain, token, symbol, name=None):
     return flags
 
 
-def approvals(chain, owner, from_block, to_block, step=2000, call=rpc.call):
+def approvals(chain, owner, from_block, to_block, step=2000, call=rpc.call, url=None):
     """Current non-zero allowances granted by owner in the block range, with risk flags.
 
     Every failed RPC query is listed; when any query fails the report says
     incomplete: true, because a partial scan must never read as "safe".
     """
-    url = rpc.EVM_RPC[chain]
+    url = url or rpc.EVM_RPC[chain]
     owner = _addr(owner)
-    if to_block < from_block or to_block - from_block > 2_000_000:
-        raise ValueError('block range must be ascending and at most 2,000,000 blocks')
+    if from_block < 0 or to_block < from_block or to_block - from_block > 2_000_000:
+        raise ValueError('block range must be non-negative, ascending, and at most 2,000,000 blocks')
+    if step <= 0:
+        raise ValueError('step must be a positive integer')
     pairs, failed = set(), []
     for start in range(from_block, to_block + 1, step):
         end = min(start + step - 1, to_block)

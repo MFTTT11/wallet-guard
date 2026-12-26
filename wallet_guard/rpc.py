@@ -19,10 +19,18 @@ class RpcError(Exception):
 
 
 def call(url, method, params, timeout=20):
+    from . import __version__
+
     body = json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params}).encode()
-    req = urllib.request.Request(url, data=body, headers={'Content-Type': 'application/json', 'User-Agent': 'wallet-guard/0.1'})
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={'Content-Type': 'application/json', 'User-Agent': f'wallet-guard/{__version__}'},
+    )
     with urllib.request.urlopen(req, timeout=timeout) as r:
         data = json.loads(r.read(20_000_001))
+    if not isinstance(data, dict):
+        raise RpcError('unexpected non-object JSON-RPC response')
     if 'error' in data:
         raise RpcError(str(data['error'])[:200])
     return data.get('result')

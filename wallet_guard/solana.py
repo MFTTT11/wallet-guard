@@ -123,7 +123,12 @@ def scan(owner, call=rpc.call, url=rpc.SOLANA_RPC):
         except (rpc.RpcError, OSError, ValueError) as exc:
             failed.append({'query': 'getMultipleAccounts', 'mints': len(batch), 'error': f'{type(exc).__name__}: {exc}'[:160]})
             continue
-        for mint, value in zip(batch, (res or {}).get('value', [])):
+        values = (res or {}).get('value')
+        if not isinstance(values, list):
+            failed.append({'query': 'getMultipleAccounts', 'mints': len(batch), 'error': 'unexpected response format'})
+            continue
+        for idx, mint in enumerate(batch):
+            value = values[idx] if idx < len(values) else None
             parsed = ((value or {}).get('data') or {}).get('parsed') or {}
             if parsed.get('type') == 'mint':
                 reports[mint] = mint_flags(mint, parsed.get('info') or {}, (value or {}).get('owner'))

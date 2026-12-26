@@ -19,7 +19,8 @@ class EvmTest(unittest.TestCase):
     def test_unlimited_and_eoa_approvals_are_flagged_zero_skipped(self):
         def call(url, method, params):
             if method == 'eth_getLogs':
-                t = lambda a: '0x' + '0' * 24 + a[2:]
+                def t(a):
+                    return '0x' + '0' * 24 + a[2:]
                 return [{'address': TOKEN, 'topics': [evm.APPROVAL_TOPIC, t(OWNER), t(SPENDER)]},
                         {'address': TOKEN, 'topics': [evm.APPROVAL_TOPIC, t(OWNER), t(EOA)]}]
             if method == 'eth_call':
@@ -40,7 +41,8 @@ class EvmTest(unittest.TestCase):
             if method == 'eth_getLogs' and params[0]['fromBlock'] == hex(2100):
                 raise rpc.RpcError('query returned more than 10000 results')
             if method == 'eth_getLogs':
-                t = lambda a: '0x' + '0' * 24 + a[2:]
+                def t(a):
+                    return '0x' + '0' * 24 + a[2:]
                 return [{'address': TOKEN, 'topics': [evm.APPROVAL_TOPIC, t(OWNER), t(SPENDER)]}]
             if method == 'eth_call':
                 raise OSError('timeout')
@@ -151,10 +153,134 @@ class X402Test(unittest.TestCase):
         self.assertEqual(json.loads(base64.b64decode(extra['X-PAYMENT-RESPONSE']))['transaction'], '0xabc')
 
     def test_invalid_payment_is_refused(self):
-        post = lambda url, body: {'isValid': False, 'invalidReason': 'insufficient_funds'}
+        def post(url, body):
+            return {'isValid': False, 'invalidReason': 'insufficient_funds'}
         header = base64.b64encode(b'{}').decode()
         status, body, _ = x402.handle(header, self.req, lambda: self.fail('must not run'), 'https://f', post)
         self.assertEqual((status, body['error']), (402, 'insufficient_funds'))
+
+
+class EdgeCaseAndCliTest(unittest.TestCase):
+    def test_evm_rejects_negative_blocks_and_non_positive_step(self):
+        with self.assertRaises(ValueError):
+            evm.approvals('base', OWNER, -1, 10, call=lambda *a: [])
+        with self.assertRaises(ValueError):
+            evm.approvals('base', OWNER, 10, 5, call=lambda *a: [])
+        with self.assertRaises(ValueError):
+            evm.approvals('base', OWNER, 1, 10, step=0, call=lambda *a: [])
+
+    def test_evm_custom_rpc_url_forwarded(self):
+        seen_urls = []
+
+        def call(url, method, params):
+            seen_urls.append(url)
+            if method == 'eth_getCode':
+                return '0x6080'
+            return _str('TOKEN')
+
+        custom = 'https://custom-evm-rpc.invalid'
+        info = evm.token_info('base', TOKEN, call=call, url=custom)
+        self.assertTrue(info['has_code'])
+        self.assertTrue(seen_urls and all(u == custom for u in seen_urls))
+
+    def test_evm_token_without_code_flagged(self):
+        def call(url, method, params):
+            if method == 'eth_getCode':
+                return '0x'
+            raise ValueError('empty')
+
+        info = evm.token_info('ethereum', TOKEN, call=call)
+        self.assertFalse(info['has_code'])
+        self.assertIn('no contract code at this address', info['flags'])
+
+    def test_solana_truncated_multiple_accounts_marks_incomplete(self):
+        def call(url, method, params):
+            if method == 'getTokenAccountsByOwner':
+                if params[1]['programId'] == solana.TOKEN:
+                    return {'value': [
+                        {'pubkey': 'A1', 'account': {'data': {'parsed': {'info': {'mint': USDG, 'tokenAmount': {'uiAmountString': '1'}}}}}},
+                        {'pubkey': 'A2', 'account': {'data': {'parsed': {'info': {'mint': FAKE, 'tokenAmount': {'uiAmountString': '2'}}}}}},
+                    ]}
+                return {'value': []}
+            if method == 'getMultipleAccounts':
+                # Only returns 1 item for 2 requested mints
+                return {'value': [{'owner': solana.TOKEN_2022, 'data': {'parsed': {'type': 'mint', 'info': {'extensions': REGULATED}}}}]}
+            raise AssertionError(method)
+
+        report = solana.scan(OWNER_SOL, call=call)
+        self.assertTrue(report['incomplete'])
+        self.assertEqual(len(report['failed_queries']), 1)
+        self.assertEqual(report['failed_queries'][0]['mint'], FAKE)
+
+    def test_solana_frozen_account_and_pausable_mint_flagged(self):
+        info = {'extensions': [ext('pausableConfig'), ext('nonTransferable')]}
+        codes = {f['code'] for f in solana.mint_flags(FAKE, info, solana.TOKEN_2022)['flags']}
+        self.assertEqual(codes, {'pausable', 'non_transferable'})
+
+        def call(url, method, params):
+            if method == 'getTokenAccountsByOwner':
+                if params[1]['programId'] == solana.TOKEN:
+                    return {'value': [{'pubkey': 'Frz1', 'account': {'data': {'parsed': {'info': {
+                        'mint': FAKE, 'state': 'frozen', 'tokenAmount': {'uiAmountString': '5'}}}}}}]}
+                return {'value': []}
+            if method == 'getMultipleAccounts':
+                return {'value': [{'owner': solana.TOKEN_2022, 'data': {'parsed': {'type': 'mint', 'info': {}}}}]}
+            raise AssertionError(method)
+
+        report = solana.scan(OWNER_SOL, call=call)
+        self.assertEqual(report['accounts'][0]['flags'][0]['code'], 'frozen')
+
+    def test_solana_invalid_addresses_rejected(self):
+        with self.assertRaises(ValueError):
+            solana.scan('not-valid!')
+        with self.assertRaises(ValueError):
+            solana.mint_report('short')
+
+    def test_rpc_rejects_non_object_json_response(self):
+        import io
+        from unittest.mock import patch
+        from wallet_guard import rpc
+
+        class _Resp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                pass
+
+        with patch('urllib.request.urlopen', return_value=_Resp(b'["unexpected"]')):
+            with self.assertRaises(rpc.RpcError):
+                rpc.call('https://rpc.invalid', 'eth_chainId', [])
+
+    def test_cli_fail_on_risk_exit_codes_and_rpc_url(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+        from wallet_guard import __main__ as cli
+
+        buf = io.StringIO()
+        with patch.object(evm, 'token_info', return_value={'token': TOKEN, 'flags': ['fake']}) as mock_info:
+            with redirect_stdout(buf):
+                rc = cli.main(['evm-token', '--chain', 'base', '--token', TOKEN, '--rpc-url', 'https://x.invalid', '--fail-on-risk'])
+        self.assertEqual(rc, 2)
+        mock_info.assert_called_once_with('base', TOKEN, url='https://x.invalid')
+
+        buf2 = io.StringIO()
+        with patch.object(solana, 'mint_report', return_value={'mint': USDG, 'flags': [{'severity': 'expected', 'code': 'permanent_delegate', 'text': 'ok'}]}):
+            with redirect_stdout(buf2):
+                rc_clean = cli.main(['solana-mint', '--mint', USDG, '--fail-on-risk'])
+        self.assertEqual(rc_clean, 0)
+
+    def test_cli_returns_1_on_invalid_input(self):
+        import io
+        from contextlib import redirect_stderr
+        from wallet_guard import __main__ as cli
+
+        err = io.StringIO()
+        with redirect_stderr(err):
+            rc = cli.main(['evm-token', '--chain', 'base', '--token', '0xbad'])
+        self.assertEqual(rc, 1)
+        self.assertIn('ValueError', err.getvalue())
 
 
 if __name__ == '__main__':

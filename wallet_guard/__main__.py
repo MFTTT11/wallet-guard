@@ -14,11 +14,25 @@ import json
 import sys
 import urllib.parse
 
-from . import evm, rpc, solana, x402
+from . import __version__, evm, rpc, solana, x402
 
 
 def _print(data):
     print(json.dumps(data, indent=2, ensure_ascii=False))
+
+
+def _has_risk(cmd, result):
+    if result.get('incomplete'):
+        return True
+    if cmd == 'evm-approvals':
+        return any(a.get('flags') for a in result.get('approvals', []))
+    if cmd == 'evm-token':
+        return bool(result.get('flags'))
+    if cmd in ('solana-scan', 'solana-delegates'):
+        return bool(result.get('accounts'))
+    if cmd == 'solana-mint':
+        return any(f.get('severity') != 'expected' for f in result.get('flags', []))
+    return False
 
 
 def make_handler(pay_to, price, network, facilitator_url):
@@ -54,30 +68,60 @@ def make_handler(pay_to, price, network, facilitator_url):
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog='wallet-guard', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--version', action='version', version=f'%(prog)s {__version__}')
     sub = p.add_subparsers(dest='cmd', required=True)
-    a = sub.add_parser('evm-approvals'); a.add_argument('--chain', choices=sorted(rpc.EVM_RPC), required=True)
-    a.add_argument('--owner', required=True); a.add_argument('--from-block', type=int, required=True); a.add_argument('--to-block', type=int, required=True)
-    t = sub.add_parser('evm-token'); t.add_argument('--chain', choices=sorted(rpc.EVM_RPC), required=True); t.add_argument('--token', required=True)
-    s = sub.add_parser('solana-scan', aliases=['solana-delegates']); s.add_argument('--owner', required=True)
-    m = sub.add_parser('solana-mint'); m.add_argument('--mint', required=True)
-    v = sub.add_parser('serve'); v.add_argument('--pay-to', required=True); v.add_argument('--price', default='0.01')
-    v.add_argument('--network', default='base', choices=sorted(x402.USDC)); v.add_argument('--port', type=int, default=8402)
-    v.add_argument('--host', default='127.0.0.1'); v.add_argument('--facilitator', default='https://x402.org/facilitator')
+    a = sub.add_parser('evm-approvals')
+    a.add_argument('--chain', choices=sorted(rpc.EVM_RPC), required=True)
+    a.add_argument('--owner', required=True)
+    a.add_argument('--from-block', type=int, required=True)
+    a.add_argument('--to-block', type=int, required=True)
+    a.add_argument('--step', type=int, default=2000, help='block chunk size for eth_getLogs (default: 2000)')
+    a.add_argument('--rpc-url', default=None, help='custom JSON-RPC endpoint URL')
+    a.add_argument('--fail-on-risk', action='store_true', help='exit with code 2 when risk flags or incomplete scans are reported')
+
+    t = sub.add_parser('evm-token')
+    t.add_argument('--chain', choices=sorted(rpc.EVM_RPC), required=True)
+    t.add_argument('--token', required=True)
+    t.add_argument('--rpc-url', default=None, help='custom JSON-RPC endpoint URL')
+    t.add_argument('--fail-on-risk', action='store_true', help='exit with code 2 when risk flags are reported')
+
+    s = sub.add_parser('solana-scan', aliases=['solana-delegates'])
+    s.add_argument('--owner', required=True)
+    s.add_argument('--rpc-url', default=None, help='custom Solana JSON-RPC endpoint URL')
+    s.add_argument('--fail-on-risk', action='store_true', help='exit with code 2 when risk flags or incomplete scans are reported')
+
+    m = sub.add_parser('solana-mint')
+    m.add_argument('--mint', required=True)
+    m.add_argument('--rpc-url', default=None, help='custom Solana JSON-RPC endpoint URL')
+    m.add_argument('--fail-on-risk', action='store_true', help='exit with code 2 when non-expected risk flags are reported')
+
+    v = sub.add_parser('serve')
+    v.add_argument('--pay-to', required=True)
+    v.add_argument('--price', default='0.01')
+    v.add_argument('--network', default='base', choices=sorted(x402.USDC))
+    v.add_argument('--port', type=int, default=8402)
+    v.add_argument('--host', default='127.0.0.1')
+    v.add_argument('--facilitator', default='https://x402.org/facilitator')
+
     args = p.parse_args(argv)
     try:
         if args.cmd == 'evm-approvals':
-            _print(evm.approvals(args.chain, args.owner, args.from_block, args.to_block))
+            result = evm.approvals(args.chain, args.owner, args.from_block, args.to_block, step=args.step, url=args.rpc_url)
         elif args.cmd == 'evm-token':
-            _print(evm.token_info(args.chain, args.token))
+            result = evm.token_info(args.chain, args.token, url=args.rpc_url)
         elif args.cmd in ('solana-scan', 'solana-delegates'):
-            _print(solana.scan(args.owner))
+            result = solana.scan(args.owner, url=args.rpc_url or rpc.SOLANA_RPC)
         elif args.cmd == 'solana-mint':
-            _print(solana.mint_report(args.mint))
+            result = solana.mint_report(args.mint, url=args.rpc_url or rpc.SOLANA_RPC)
         else:
             evm._addr(args.pay_to)
             server = http.server.ThreadingHTTPServer((args.host, args.port), make_handler(args.pay_to, args.price, args.network, args.facilitator))
             print(f'wallet-guard x402 API on http://{args.host}:{args.port}/token', file=sys.stderr)
             server.serve_forever()
+            return 0
+        _print(result)
+        if getattr(args, 'fail_on_risk', False) and _has_risk(args.cmd, result):
+            return 2
     except (ValueError, rpc.RpcError, OSError) as exc:
         print(json.dumps({'error': f'{type(exc).__name__}: {exc}'[:300]}), file=sys.stderr)
         return 1
